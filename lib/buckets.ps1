@@ -121,6 +121,19 @@ function ConvertTo-BareGitHubUri {
     }
 }
 
+function Get-BucketMirrorUri {
+    # Mirror-prefixed clone URI for a GitHub https repo URL. The mirror is
+    # rebuilt from the bare URL, so a stale prefix on the remote gets replaced
+    # instead of being wrapped twice. Returns $null when 'github_proxy' is
+    # unset or the URL cannot be mirrored (ssh, other forges, local paths).
+    param([String] $Uri)
+
+    $proxy = get_config GITHUB_PROXY
+    $bare = ConvertTo-BareGitHubUri $Uri
+    if (!$proxy -or !$bare) { return $null }
+    return $proxy.TrimEnd('/') + '/' + $bare
+}
+
 function Sync-BucketRepository {
     # 'git pull' for one bucket, through 'github_proxy' when the remote is a
     # GitHub https URL. 'insteadOf' rewrites the URL for this pull only, so
@@ -128,19 +141,12 @@ function Sync-BucketRepository {
     param([String] $Path)
 
     $remote = Invoke-Git -Path $Path -ArgumentList @('config', '--get', 'remote.origin.url')
-    $bare = ConvertTo-BareGitHubUri $remote
-    $proxy = get_config GITHUB_PROXY
+    $mirror = Get-BucketMirrorUri $remote
 
-    # The mirror is derived from the bare URL, so a stale mirror prefix already
-    # on the remote gets replaced instead of being wrapped twice.
-    if ($proxy -and $bare) {
-        $mirror = $proxy.TrimEnd('/') + '/' + $bare
-        if ($mirror -ne $remote) {
-            Invoke-Git -Path $Path -ArgumentList @('-c', "url.${mirror}.insteadOf=$remote", 'pull', '-q')
-            # shortcut: with 'scoop config proxy' set, Invoke-Git runs git in a job and $LASTEXITCODE stays stale, so the fallback is skipped for those users; official Scoop ignores the result too.
-            if ($LASTEXITCODE -eq 0) { return }
-            warn "通过镜像拉取桶 '$Path' 失败，改为直连 GitHub 重试。"
-        }
+    if ($mirror -and $mirror -ne $remote) {
+        Invoke-Git -Path $Path -ArgumentList @('-c', "url.${mirror}.insteadOf=$remote", 'pull', '-q')
+        if ($LASTEXITCODE -eq 0) { return }
+        warn "通过镜像拉取桶 '$Path' 失败，改为直连 GitHub 重试。"
     }
 
     Invoke-Git -Path $Path -ArgumentList @('pull', '-q')
@@ -194,15 +200,34 @@ function add_bucket($name, $repo) {
         }
     }
 
+    # 'insteadOf' rewrites the clone URL for this invocation only, so the new
+    # bucket records the bare 'remote.origin.url' (same as 'scoop update').
+    $mirror = Get-BucketMirrorUri $repo
+    $mirrorArgs = @()
+    if ($mirror -and $mirror -ne $repo) {
+        $mirrorArgs = @('-c', "url.${mirror}.insteadOf=$repo")
+    }
+
     Write-Host 'Checking repo... ' -NoNewline
-    $out = Invoke-Git -ArgumentList @('ls-remote', $repo) 2>&1
+    $out = Invoke-Git -ArgumentList ($mirrorArgs + @('ls-remote', $repo)) 2>&1
+    if ($mirrorArgs -and $LASTEXITCODE -ne 0) {
+        warn "通过镜像检查仓库 '$repo' 失败，改为直连 GitHub 重试。"
+        $mirrorArgs = @()
+        $out = Invoke-Git -ArgumentList @('ls-remote', $repo) 2>&1
+    }
     if ($LASTEXITCODE -ne 0) {
         error "'$repo' doesn't look like a valid git repository`n`nError given:`n$out"
         return 1
     }
     ensure $bucketsdir | Out-Null
     $dir = ensure $dir
-    $out = Invoke-Git -ArgumentList @('clone', $repo, $dir, '-q')
+    $out = Invoke-Git -ArgumentList ($mirrorArgs + @('clone', $repo, $dir, '-q'))
+    if ($mirrorArgs -and $LASTEXITCODE -ne 0) {
+        warn "通过镜像克隆桶 '$repo' 失败，改为直连 GitHub 重试。"
+        Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+        $dir = ensure $dir
+        $out = Invoke-Git -ArgumentList @('clone', $repo, $dir, '-q')
+    }
     if ($LASTEXITCODE -ne 0) {
         error "Failed to clone '$repo' to '$dir'.`n`nError given:`n$out`n`nPlease check the repository URL or network connection and try again."
         Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue

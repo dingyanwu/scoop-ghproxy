@@ -10,7 +10,7 @@
 
 | 方案 | 加速范围 | 限制 |
 |---|---|---|
-| 本 Fork | 任意 bucket 的 GitHub 下载、`scoop update`（本体、桶） | — |
+| 本 Fork | 任意 bucket 的加桶/拉桶、GitHub 下载、`scoop update`（本体） | — |
 | [scoop-cn](https://github.com/duzyn/scoop-cn) / [scoop-proxy-cn](https://github.com/lzwme/scoop-proxy-cn) | 只有自己的 bucket（改 manifest） | 加速地址写死，不能换 |
 | [Gitee 中国版](https://gitee.com/scoop-installer/scoop) | 内置代理 + 镜像 bucket | 镜像大多只支持 GitHub，其它源直接下不动|
 
@@ -35,7 +35,7 @@ https://your-proxy.example.com/https://github.com/user/repo/releases/download/v1
 配置对这三处生效：
 
 - 应用下载（Release）。
-- 拉桶（`scoop update`）：先走加速地址，失败回退直连。改写只在这一次 `git pull` 里生效（git 的 `insteadOf`），桶的 remote 不改，`scoop bucket list` 还是原地址。
+- 加桶、拉桶（`scoop bucket add`、`scoop update`）：先走加速地址，失败回退直连。改写只在这一次 git 调用里生效（git 的 `insteadOf`），桶的 remote 不改，`scoop bucket list` 还是原地址。加速地址需支持 https 形式的 `git clone`（gh-proxy 之类的都行）。
 - 更新本体（`scoop update`）：直接按 `scoop_repo` 拉取，地址剥掉旧前缀后套当前加速地址，本体的 `remote.origin.url` 不参与判断也不会被改。
 
 ## 安装
