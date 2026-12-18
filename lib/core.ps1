@@ -261,18 +261,28 @@ function Invoke-Git {
     }
 
     if ($ArgumentList -match '\b(clone|checkout|pull|fetch|ls-remote)\b') {
-        $j = Start-Job -ScriptBlock {
-            # convert proxy setting for git
-            $proxy = $using:proxy
-            if ($proxy -and $proxy.StartsWith('currentuser@')) {
-                $proxy = $proxy.Replace('currentuser@', ':@')
-            }
+        # convert proxy setting for git
+        if ($proxy.StartsWith('currentuser@')) {
+            $proxy = $proxy.Replace('currentuser@', ':@')
+        }
+
+        # Run git in this process (a job would hide its exit code) and restore
+        # the environment afterwards, so $LASTEXITCODE reaches the caller and
+        # mirror fallbacks in the bucket code can actually trigger.
+        $oldHttps = $env:HTTPS_PROXY
+        $oldHttp = $env:HTTP_PROXY
+        $code = $null
+        try {
             $env:HTTPS_PROXY = $proxy
             $env:HTTP_PROXY = $proxy
-            & $using:git @using:ArgumentList
+            $out = & $git @ArgumentList
+            $code = $LASTEXITCODE
+            return $out
+        } finally {
+            $env:HTTPS_PROXY = $oldHttps
+            $env:HTTP_PROXY = $oldHttp
+            if ($null -ne $code) { $global:LASTEXITCODE = $code }
         }
-        $o = $j | Receive-Job -Wait -AutoRemoveJob
-        return $o
     }
 
     return & $git @ArgumentList
